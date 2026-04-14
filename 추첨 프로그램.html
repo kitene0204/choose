@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>우리 반 발표자 뽑기</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* 커스텀 폰트 및 애니메이션 설정 */
+        @import url('https://fonts.googleapis.com/css2?family=Jua&display=swap');
+        
+        body {
+            font-family: 'Jua', sans-serif; /* 귀여운 느낌의 폰트 적용 */
+            background-color: #f0f9ff; /* 부드러운 파란색 배경 */
+        }
+
+        .slot-machine-effect {
+            animation: text-blur 0.1s infinite alternate;
+        }
+
+        @keyframes text-blur {
+            0% { filter: blur(0px); opacity: 1; transform: scale(1); }
+            100% { filter: blur(2px); opacity: 0.8; transform: scale(1.05); }
+        }
+
+        .winner-pop {
+            animation: pop-in 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
+        }
+
+        @keyframes pop-in {
+            0% { transform: scale(0.5); opacity: 0; }
+            100% { transform: scale(1); opacity: 1; }
+        }
+
+        /* 폭죽 캔버스 (클릭 방해 안 함) */
+        #confetti-canvas {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            z-index: 50;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex items-center justify-center p-4">
+
+    <!-- 폭죽 효과를 위한 캔버스 -->
+    <canvas id="confetti-canvas"></canvas>
+
+    <div class="max-w-2xl w-full bg-white rounded-3xl shadow-xl overflow-hidden relative z-10 p-8 border-4 border-blue-200">
+        
+        <h1 class="text-4xl text-center text-blue-600 mb-8 font-bold">🎯 우리 반 발표자 뽑기</h1>
+
+        <!-- 화면 1: 명단 입력 화면 -->
+        <div id="setup-screen" class="space-y-6">
+            <div>
+                <label for="name-input" class="block text-xl text-gray-700 mb-2">학생 명단을 입력해주세요 (엔터로 구분)</label>
+                <textarea id="name-input" rows="8" class="w-full p-4 border-2 border-blue-300 rounded-xl focus:outline-none focus:border-blue-500 text-lg resize-none placeholder-gray-400" placeholder="홍길동&#10;김철수&#10;이영희...">양세종
+이창민
+곽철종
+노성호
+서민지</textarea>
+            </div>
+            <button onclick="startGame()" class="w-full bg-blue-500 hover:bg-blue-600 text-white text-2xl py-4 rounded-xl transition duration-200 shadow-lg transform hover:-translate-y-1">
+                명단 저장 및 시작하기!
+            </button>
+        </div>
+
+        <!-- 화면 2: 뽑기 진행 화면 (초기엔 숨김) -->
+        <div id="draw-screen" class="hidden space-y-8 text-center">
+            
+            <!-- 당첨자 표시 영역 -->
+            <div class="bg-blue-50 rounded-2xl p-8 border-2 border-blue-200 min-h-[200px] flex flex-col justify-center items-center shadow-inner">
+                <p class="text-gray-500 text-xl mb-2" id="status-text">다음 발표자는 누구일까요?</p>
+                <div id="winner-display" class="text-6xl text-blue-700 font-bold h-20 flex items-center justify-center">
+                    ???
+                </div>
+            </div>
+
+            <!-- 뽑기 버튼 -->
+            <div class="flex gap-4 justify-center">
+                <button id="draw-button" onclick="drawPresenter()" class="flex-1 bg-red-500 hover:bg-red-600 text-white text-3xl py-5 px-6 rounded-full transition duration-300 shadow-xl transform hover:scale-105">
+                    🎲 1명 뽑기
+                </button>
+                <button id="relay-button" onclick="toggleRelay()" class="flex-1 bg-purple-500 hover:bg-purple-600 text-white text-3xl py-5 px-6 rounded-full transition duration-300 shadow-xl transform hover:scale-105">
+                    🚀 릴레이 뽑기
+                </button>
+            </div>
+
+            <!-- 상태 정보 영역 (남은 사람 / 뽑힌 사람) -->
+            <div class="grid grid-cols-2 gap-4 mt-8">
+                <div class="bg-gray-50 p-4 rounded-xl border border-gray-200">
+                    <h3 class="text-xl text-gray-700 mb-2 font-bold border-b pb-2">대기 중 (<span id="remaining-count">0</span>명)</h3>
+                    <ul id="remaining-list" class="text-gray-600 text-lg max-h-40 overflow-y-auto space-y-1"></ul>
+                </div>
+                <div class="bg-green-50 p-4 rounded-xl border border-green-200">
+                    <h3 class="text-xl text-green-700 mb-2 font-bold border-b border-green-200 pb-2">발표 완료 (<span id="picked-count">0</span>명)</h3>
+                    <ul id="picked-list" class="text-green-600 text-lg max-h-40 overflow-y-auto space-y-1"></ul>
+                </div>
+            </div>
+
+            <!-- 초기화 버튼 -->
+            <div class="pt-4">
+                <button onclick="resetGame()" class="text-gray-400 hover:text-gray-600 underline">
+                    처음부터 다시 하기 (명단 재입력)
+                </button>
+            </div>
+        </div>
+
+    </div>
+
+    <script>
+        // 상태 변수
+        let allStudents = [];
+        let remainingStudents = [];
+        let pickedStudents = [];
+        let isDrawing = false; // 현재 뽑기 애니메이션이 진행 중인지 여부
+        let isRelayMode = false; // 릴레이 뽑기 모드 여부
+        let relayTimeout; // 릴레이 대기 타이머
+        let audioCtx; // 웹 오디오 API 컨텍스트
+
+        // DOM 요소
+        const setupScreen = document.getElementById('setup-screen');
+        const drawScreen = document.getElementById('draw-screen');
+        const nameInput = document.getElementById('name-input');
+        const winnerDisplay = document.getElementById('winner-display');
+        const statusText = document.getElementById('status-text');
+        const drawButton = document.getElementById('draw-button');
+        const relayButton = document.getElementById('relay-button');
+        const remainingList = document.getElementById('remaining-list');
+        const pickedList = document.getElementById('picked-list');
+        const remainingCount = document.getElementById('remaining-count');
+        const pickedCount = document.getElementById('picked-count');
+
+        // 1. 게임 시작 (명단 저장)
+        function startGame() {
+            initAudio(); // 오디오 컨텍스트 초기화
+            const inputText = nameInput.value;
+            // 줄바꿈으로 나누고, 앞뒤 공백 제거 후, 빈 문자열이 아닌 것만 필터링
+            const names = inputText.split('\n').map(name => name.trim()).filter(name => name !== '');
+
+            if (names.length === 0) {
+                alert('최소 한 명 이상의 이름을 입력해주세요!');
+                return;
+            }
+
+            allStudents = [...names];
+            remainingStudents = [...names];
+            pickedStudents = [];
+
+            // 화면 전환 및 UI 업데이트
+            setupScreen.classList.add('hidden');
+            drawScreen.classList.remove('hidden');
+            winnerDisplay.textContent = '???';
+            winnerDisplay.className = 'text-6xl text-blue-700 font-bold h-20 flex items-center justify-center'; // 초기화
+            statusText.textContent = '버튼을 눌러 첫 번째 발표자를 뽑아보세요!';
+            
+            updateLists();
+        }
+
+        // 2. 발표자 뽑기
+        function drawPresenter() {
+            initAudio();
+            // 이미 뽑기 진행 중이거나 남은 사람이 없으면 무시
+            if (isDrawing || remainingStudents.length === 0) {
+                if (remainingStudents.length === 0) {
+                    alert('모든 학생이 발표를 마쳤습니다!');
+                }
+                return;
+            }
+
+            isDrawing = true;
+            drawButton.disabled = true;
+            drawButton.classList.add('opacity-50', 'cursor-not-allowed');
+            relayButton.disabled = true;
+            if (!isRelayMode) relayButton.classList.add('opacity-50', 'cursor-not-allowed');
+            winnerDisplay.classList.remove('winner-pop');
+            winnerDisplay.classList.add('slot-machine-effect');
+            statusText.textContent = '두구두구두구...';
+
+            // 슬롯머신 효과 (이름 빠르게 변경)
+            let duration = 1500; // 1.5초 동안 진행
+            let intervalTime = 50; // 0.05초마다 이름 바뀜
+            let elapsedTime = 0;
+
+            const shuffleInterval = setInterval(() => {
+                const randomIdx = Math.floor(Math.random() * remainingStudents.length);
+                winnerDisplay.textContent = remainingStudents[randomIdx];
+                elapsedTime += intervalTime;
+
+                if (elapsedTime % 150 === 0) playTick(); // 띠리릭 소리 (간격 조절)
+
+                if (elapsedTime >= duration) {
+                    clearInterval(shuffleInterval);
+                    finalizeDraw();
+                }
+            }, intervalTime);
+        }
+
+        // 3. 뽑기 결과 확정
+        function finalizeDraw() {
+            // 진짜 당첨자 선택
+            const winnerIndex = Math.floor(Math.random() * remainingStudents.length);
+            const winner = remainingStudents[winnerIndex];
+
+            // 배열 업데이트 (남은 사람에서 빼서 뽑힌 사람으로 이동)
+            remainingStudents.splice(winnerIndex, 1);
+            pickedStudents.push(winner);
+
+            // 화면 업데이트
+            winnerDisplay.classList.remove('slot-machine-effect');
+            winnerDisplay.textContent = `🎉 ${winner} 🎉`;
+            winnerDisplay.classList.add('winner-pop'); // 팝업 애니메이션
+            statusText.textContent = '축하합니다! (혹은 수고하세요!)';
+            
+            // 효과음 및 폭죽 효과 실행
+            playTada();
+            fireConfetti();
+
+            // 리스트 업데이트
+            updateLists();
+
+            // 상태 복구
+            isDrawing = false;
+            
+            if (remainingStudents.length === 0) {
+                drawButton.textContent = '모두 뽑았습니다!';
+                drawButton.classList.replace('bg-red-500', 'bg-gray-400');
+                drawButton.classList.replace('hover:bg-red-600', 'hover:bg-gray-500');
+                relayButton.classList.replace('bg-purple-500', 'bg-gray-400');
+                relayButton.classList.replace('hover:bg-purple-600', 'hover:bg-gray-500');
+                relayButton.textContent = '종료됨';
+                if (isRelayMode) toggleRelay(); // 릴레이 모드 안전 종료 UI 처리
+            } else {
+                drawButton.disabled = false;
+                drawButton.classList.remove('opacity-50', 'cursor-not-allowed');
+                relayButton.disabled = false;
+                relayButton.classList.remove('opacity-50', 'cursor-not-allowed');
+                
+                // 릴레이 모드일 경우 다음 뽑기 예약
+                if (isRelayMode) {
+                    statusText.textContent = '2초 뒤 다음 발표자를 뽑습니다...';
+                    relayTimeout = setTimeout(() => {
+                        if (isRelayMode) drawPresenter();
+                    }, 2000);
+                }
+            }
+        }
+
+        // 4. 리스트 화면 업데이트
+        function updateLists() {
+            remainingCount.textContent = remainingStudents.length;
+            pickedCount.textContent = pickedStudents.length;
+
+            remainingList.innerHTML = remainingStudents.map(name => `<li>${name}</li>`).join('');
+            pickedList.innerHTML = pickedStudents.map(name => `<li class="line-through">${name}</li>`).reverse().join(''); // 최근 뽑힌 사람이 위에 오도록 reverse
+        }
+
+        // 5. 초기화 (처음으로)
+        function resetGame() {
+            if(confirm('진행 상황이 모두 초기화됩니다. 처음으로 돌아가시겠습니까?')) {
+                // 릴레이 모드 초기화
+                if (isRelayMode) toggleRelay();
+                clearTimeout(relayTimeout);
+
+                setupScreen.classList.remove('hidden');
+                drawScreen.classList.add('hidden');
+                drawButton.textContent = '🎲 1명 뽑기';
+                drawButton.classList.replace('bg-gray-400', 'bg-red-500');
+                drawButton.classList.replace('hover:bg-gray-500', 'hover:bg-red-600');
+                drawButton.disabled = false;
+                drawButton.classList.remove('opacity-50', 'cursor-not-allowed');
+                
+                relayButton.textContent = '🚀 릴레이 뽑기';
+                relayButton.classList.replace('bg-gray-400', 'bg-purple-500');
+                relayButton.classList.replace('hover:bg-gray-500', 'hover:bg-purple-600');
+                relayButton.disabled = false;
+                relayButton.classList.remove('opacity-50', 'cursor-not-allowed');
+            }
+        }
+
+        // 6. 릴레이 모드 토글
+        function toggleRelay() {
+            if (remainingStudents.length === 0) return;
+            initAudio();
+
+            isRelayMode = !isRelayMode;
+            if (isRelayMode) {
+                relayButton.textContent = '🛑 릴레이 중지';
+                relayButton.classList.replace('bg-purple-500', 'bg-yellow-500');
+                relayButton.classList.replace('hover:bg-purple-600', 'hover:bg-yellow-600');
+                if (!isDrawing) drawPresenter();
+            } else {
+                relayButton.textContent = '🚀 릴레이 뽑기';
+                relayButton.classList.replace('bg-yellow-500', 'bg-purple-500');
+                relayButton.classList.replace('hover:bg-yellow-600', 'hover:bg-purple-600');
+                clearTimeout(relayTimeout);
+                if (!isDrawing) {
+                    statusText.textContent = '다음 발표자는 누구일까요?';
+                }
+            }
+        }
+
+        // ==========================================
+        // 효과음 생성기 (Web Audio API)
+        // ==========================================
+        function initAudio() {
+            if (!audioCtx) {
+                audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            }
+            if (audioCtx.state === 'suspended') {
+                audioCtx.resume();
+            }
+        }
+
+        function playTick() {
+            if (!audioCtx) return;
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(800, audioCtx.currentTime);
+            gain.gain.setValueAtTime(0.05, audioCtx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.05);
+            osc.start();
+            osc.stop(audioCtx.currentTime + 0.05);
+        }
+
+        function playTada() {
+            if (!audioCtx) return;
+            const osc1 = audioCtx.createOscillator();
+            const osc2 = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc1.connect(gain);
+            osc2.connect(gain);
+            gain.connect(audioCtx.destination);
+            
+            // 승리의 화음 (C5 + E5)
+            osc1.type = 'triangle';
+            osc2.type = 'triangle';
+            osc1.frequency.setValueAtTime(523.25, audioCtx.currentTime);
+            osc2.frequency.setValueAtTime(659.25, audioCtx.currentTime);
+            
+            gain.gain.setValueAtTime(0.2, audioCtx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 1.5);
+            
+            osc1.start();
+            osc2.start();
+            osc1.stop(audioCtx.currentTime + 1.5);
+            osc2.stop(audioCtx.currentTime + 1.5);
+        }
+
+        // ==========================================
+        // 폭죽(Confetti) 효과를 위한 간단한 자체 구현 코드
+        // 외부 라이브러리 없이 단독 실행되도록 작성
+        // ==========================================
+        const canvas = document.getElementById('confetti-canvas');
+        const ctx = canvas.getContext('2d');
+        let particles = [];
+        let animationId;
+
+        function resizeCanvas() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        }
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+
+        class Particle {
+            constructor() {
+                this.x = canvas.width / 2; // 화면 중앙에서 시작
+                this.y = canvas.height / 2 + 100;
+                this.vx = (Math.random() - 0.5) * 20; // 좌우 퍼짐
+                this.vy = (Math.random() - 1) * 20 - 5; // 위로 솟구침
+                this.size = Math.random() * 10 + 5;
+                this.color = `hsl(${Math.random() * 360}, 100%, 50%)`;
+                this.rotation = Math.random() * 360;
+                this.rotationSpeed = (Math.random() - 0.5) * 10;
+            }
+            update() {
+                this.x += this.vx;
+                this.y += this.vy;
+                this.vy += 0.5; // 중력
+                this.rotation += this.rotationSpeed;
+            }
+            draw() {
+                ctx.save();
+                ctx.translate(this.x, this.y);
+                ctx.rotate(this.rotation * Math.PI / 180);
+                ctx.fillStyle = this.color;
+                ctx.fillRect(-this.size / 2, -this.size / 2, this.size, this.size);
+                ctx.restore();
+            }
+        }
+
+        function fireConfetti() {
+            particles = [];
+            for (let i = 0; i < 100; i++) {
+                particles.push(new Particle());
+            }
+            if (!animationId) {
+                animateConfetti();
+            }
+        }
+
+        function animateConfetti() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            let activeParticles = 0;
+            
+            particles.forEach(p => {
+                p.update();
+                p.draw();
+                if (p.y < canvas.height + 100) { // 화면 밖으로 나가면 체크
+                    activeParticles++;
+                }
+            });
+
+            if (activeParticles > 0) {
+                animationId = requestAnimationFrame(animateConfetti);
+            } else {
+                cancelAnimationFrame(animationId);
+                animationId = null;
+                ctx.clearRect(0, 0, canvas.width, canvas.height); // 완전 초기화
+            }
+        }
+    </script>
+</body>
+</html>
